@@ -2,30 +2,50 @@ using PixelLyrics.Core;
 using PixelLyrics.OnlineProbe;
 namespace PixelLyrics.Probe;
 
+internal sealed record LiveLyricLine(double TimestampMs, string Text);
+
+internal sealed record HardwareCommand(
+    string Kind,
+    int? Style = null,
+    string? ColorHex = null,
+    bool SyncAtmosphere = false,
+    int? LightMode = null,
+    int? LightSpeed = null);
+
 // 参数按值比较；绑定、自启和授权不属于运行显示参数。
 internal sealed record DesktopParameters(int OffsetMs, int Width, int Hold, int ClockStyle,
     bool IdleClock, int IdleDelay, bool Intro, int IntroHold, int NoLyricsHold,
-    int Poll, int Settle, int Timeout, MusicPlayer Player = MusicPlayer.QQMusic, PlayerMode Mode = PlayerMode.Auto)
+    int Poll, int Settle, int Timeout, MusicPlayer Player = MusicPlayer.QQMusic, PlayerMode Mode = PlayerMode.Auto,
+    bool CrossPlatformFallback = true, LyricPaginationMode PaginationMode = LyricPaginationMode.Adaptive,
+    DisplayContentMode DisplayContentMode = DisplayContentMode.TitleOnly, bool AutoSongTheme = true, bool ScrollLongTitle = true)
 {
     internal static DesktopParameters From(ProbeSettings s) => new(s.OffsetMs, s.DisplayWidthUnits,
         s.PageHoldMs, s.ClockStyle, s.IdleClockEnabled, s.IdleClockDelayMs, s.TrackIntroEnabled,
         s.TrackIntroHoldMs, s.NoLyricsTitleHoldMs, s.PollIntervalMs, s.TrackSettleMs, s.RequestTimeoutMs,
-        s.Mode == PlayerMode.NetEaseMusic ? MusicPlayer.NetEaseMusic : MusicPlayer.QQMusic, s.Mode);
+        s.Mode == PlayerMode.NetEaseMusic ? MusicPlayer.NetEaseMusic : MusicPlayer.QQMusic, s.Mode,
+        s.CrossPlatformFallback, s.PaginationMode, s.DisplayContentMode, s.AutoSongTheme, s.ScrollLongTitle);
     internal void ApplyTo(ProbeSettings s)
     {
         s.Player = Player; s.Mode = Mode; s.OffsetMs = OffsetMs; s.DisplayWidthUnits = Width; s.PageHoldMs = Hold;
         s.ClockStyle = ClockStyle; s.IdleClockEnabled = IdleClock; s.IdleClockDelayMs = IdleDelay;
         s.TrackIntroEnabled = Intro; s.TrackIntroHoldMs = IntroHold; s.NoLyricsTitleHoldMs = NoLyricsHold;
         s.PollIntervalMs = Poll; s.TrackSettleMs = Settle; s.RequestTimeoutMs = Timeout;
+        s.CrossPlatformFallback = CrossPlatformFallback; s.PaginationMode = PaginationMode;
+        s.DisplayContentMode = DisplayContentMode; s.AutoSongTheme = AutoSongTheme; s.ScrollLongTitle = ScrollLongTitle;
     }
     internal string Differences(DesktopParameters? other)
     {
         if (other is null) return "无快照";
         var names = new List<string>();
         if (Mode != other.Mode) names.Add("播放器");
+        if (DisplayContentMode != other.DisplayContentMode) names.Add("显示内容");
+        if (AutoSongTheme != other.AutoSongTheme) names.Add("随歌配色");
+        if (ScrollLongTitle != other.ScrollLongTitle) names.Add("长歌名滚动");
         if (OffsetMs != other.OffsetMs) names.Add("偏移");
         if (Width != other.Width) names.Add("宽度");
         if (Hold != other.Hold) names.Add("分页停留");
+        if (PaginationMode != other.PaginationMode) names.Add("分页模式");
+        if (CrossPlatformFallback != other.CrossPlatformFallback) names.Add("跨平台兜底");
         if (ClockStyle != other.ClockStyle) names.Add("时钟样式");
         if (IdleClock != other.IdleClock || IdleDelay != other.IdleDelay) names.Add("空闲回钟");
         if (Intro != other.Intro || IntroHold != other.IntroHold) names.Add("曲目开场");
@@ -45,7 +65,11 @@ internal sealed record DesktopSnapshot(Guid RunId, bool Running = true, bool Sto
     bool Settled = false, bool NetworkBlocked = false, TimeSpan CooldownUntil = default,
     long AttemptId = 0, DesktopParameters? Active = null, MusicPlayer? Source = null,
     long ParameterVersion = 0, string SourceNotice = "", bool RecoveryWaiting = false, bool RecoveryManual = false, bool DeviceReady = true,
-    SongIdentity? Song = null, bool NeedsSource = false, LyricSourceMapping? Mapping = null, bool Trial = false);
+    SongIdentity? Song = null, bool NeedsSource = false, LyricSourceMapping? Mapping = null, bool Trial = false,
+    string? Album = null, double PositionMs = 0, double DurationMs = 0, string? CurrentFrameText = null,
+    string ScreenMode = "idle", int ActiveClockStyle = 1, MusicPlayer? LyricsPlatform = null, bool FallbackUsed = false,
+    IReadOnlyList<LiveLyricLine>? LiveLines = null, int ActiveLineIndex = -1, DeviceDiagnostics? Device = null,
+    SongTheme? ActiveSongTheme = null, string ScreenTextEffect = "static");
 
 // 每次运行独享；只有一个最新快照和一个待处理命令，不向 Dispatcher 堆积事件。
 internal sealed class DesktopSession
@@ -57,8 +81,58 @@ internal sealed class DesktopSession
     private SourceChoice? sourceChoice;
     internal volatile bool SourceReminderSuppressed;
     private TaskCompletionSource<bool>? sourceCompletion;
+    private readonly Queue<(HardwareCommand Command, TaskCompletionSource<bool> Completion)> hardwareQueue = new();
     private readonly Dictionary<string, LyricSourceMapping> mappings = new();
     private readonly HashSet<string> forgotten = new();
+    private readonly Dictionary<string, SavedSongTheme?> songThemeUpdates = new(StringComparer.Ordinal);
+    private bool songThemeDirty;
+
+    internal void QueueSongThemeUpdate(string songKey, SavedSongTheme? theme)
+    {
+        lock (sync)
+        {
+            songThemeUpdates[songKey] = theme;
+            songThemeDirty = true;
+            Lifecycle.DeviceChanged();
+        }
+    }
+
+    internal bool DrainSongThemeUpdates(IDictionary<string, SavedSongTheme> target)
+    {
+        lock (sync)
+        {
+            if (!songThemeDirty) return false;
+            songThemeDirty = false;
+            foreach (var kv in songThemeUpdates)
+            {
+                if (kv.Value is null) target.Remove(kv.Key);
+                else target[kv.Key] = kv.Value;
+            }
+            songThemeUpdates.Clear();
+            return true;
+        }
+    }
+
+    internal Task<bool> QueueHardwareCommand(HardwareCommand command)
+    {
+        lock (sync)
+        {
+            if (!state.Running || state.Stopping) return Task.FromResult(false);
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            hardwareQueue.Enqueue((command, tcs));
+            Lifecycle.DeviceChanged();
+            return tcs.Task;
+        }
+    }
+
+    internal (HardwareCommand Command, TaskCompletionSource<bool> Completion)? TakeHardwareCommand()
+    {
+        lock (sync)
+        {
+            return hardwareQueue.Count > 0 ? hardwareQueue.Dequeue() : null;
+        }
+    }
+
     internal Task<bool> QueueSource(SourceChoice choice)
     {
         lock (sync)
@@ -117,6 +191,17 @@ internal sealed class DesktopSession
             return completion.Task;
         }
     }
+    internal Task<bool> QueueParametersReplace(DesktopParameters parameters)
+    {
+        lock (sync)
+        {
+            if (!state.Running || state.Stopping) return Task.FromResult(false);
+            configuration?.Completion.TrySetResult(true);
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            configuration = (++parameterVersion, parameters, completion);
+            return completion.Task;
+        }
+    }
     internal bool ApplyParameters(Action<DesktopParameters> apply)
     {
         lock (sync)
@@ -139,6 +224,7 @@ internal sealed class DesktopSession
         sourceChoice = null; sourceCompletion?.TrySetResult(false); sourceCompletion = null;
         configuration?.Completion.TrySetResult(false);
         configuration = null;
+        while (hardwareQueue.Count > 0) hardwareQueue.Dequeue().Completion.TrySetResult(false);
     }
     internal DesktopSession() => state = new(Guid.NewGuid());
     internal DesktopSnapshot Latest { get { lock (sync) return state; } }

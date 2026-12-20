@@ -4,6 +4,12 @@ using PixelLyrics.Core;
 
 namespace PixelLyrics.Probe;
 
+internal enum DisplayContentMode
+{
+    TitleOnly = 0,
+    Lyrics = 1
+}
+
 internal sealed record ProbeSongBinding(string Mid, string? ArtistAlias = null);
 
 internal sealed class ProbeSettings
@@ -16,6 +22,19 @@ internal sealed class ProbeSettings
     public Dictionary<string, string> NetEaseBindings { get; } = new(StringComparer.Ordinal);
 
     public bool AutoRun { get; set; }
+    public bool Authorized { get; set; }
+    public DisplayContentMode DisplayContentMode { get; set; } = DisplayContentMode.TitleOnly;
+    public bool AutoSongTheme { get; set; } = true;
+    public bool ScrollLongTitle { get; set; } = true;
+    public Dictionary<string, SavedSongTheme> SongThemes { get; } = new(StringComparer.Ordinal);
+    public bool CrossPlatformFallback { get; set; } = true;
+    public LyricPaginationMode PaginationMode { get; set; } = LyricPaginationMode.Adaptive;
+    public string ThemePreference { get; set; } = "system";
+    public string ScreenColorHex { get; set; } = "#FF9F43";
+    public bool SyncAtmosphereLight { get; set; }
+    public int LightMode { get; set; } = 3;
+    public string LightColorHex { get; set; } = "#FF9F43";
+    public int LightSpeed { get; set; } = 16;
     public int OffsetMs { get; set; }
     public int DisplayWidthUnits { get; set; } = 32;
     public int PageHoldMs { get; set; } = 2800;
@@ -29,6 +48,32 @@ internal sealed class ProbeSettings
     public int TrackSettleMs { get; set; } = 600;
     public int RequestTimeoutMs { get; set; } = 10000;
     public Dictionary<string, ProbeSongBinding> Bindings { get; } = new(StringComparer.Ordinal);
+
+    internal static string DefaultUserSettingsPath()
+    {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PixelLyrics");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, "desktop-settings.json");
+    }
+
+    internal static void MigrateLegacySettingsIfNeeded(string targetPath, string legacyPath)
+    {
+        try
+        {
+            if (string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(legacyPath), StringComparison.OrdinalIgnoreCase))
+                return;
+            string? targetDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrWhiteSpace(targetDir)) Directory.CreateDirectory(targetDir);
+            if (!File.Exists(targetPath) && File.Exists(legacyPath))
+                File.Copy(legacyPath, targetPath, overwrite: false);
+            string targetSources = targetPath + ".sources.json";
+            string legacySources = legacyPath + ".sources.json";
+            if (!File.Exists(targetSources) && File.Exists(legacySources))
+                File.Copy(legacySources, targetSources, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { /* 迁移失败不阻断应用启动。 */ }
+    }
 
     public static ProbeSettings Load(string path)
     {
@@ -85,6 +130,52 @@ internal sealed class ProbeSettings
                             if (!settings.NetEaseBindings.TryAdd(entry.Name, entry.Value.GetString()!)) throw new InvalidDataException("网易云绑定重复。");
                         break;
                     case nameof(AutoRun): settings.AutoRun = property.Value.GetBoolean(); break;
+                    case nameof(Authorized): settings.Authorized = property.Value.GetBoolean(); break;
+                    case nameof(DisplayContentMode):
+                        settings.DisplayContentMode = property.Value.GetString() switch
+                        {
+                            "TitleOnly" => DisplayContentMode.TitleOnly,
+                            "Lyrics" => DisplayContentMode.Lyrics,
+                            _ => throw new InvalidDataException("屏幕显示模式无效。")
+                        };
+                        break;
+                    case nameof(AutoSongTheme): settings.AutoSongTheme = property.Value.GetBoolean(); break;
+                    case nameof(ScrollLongTitle): settings.ScrollLongTitle = property.Value.GetBoolean(); break;
+                    case nameof(SongThemes):
+                        foreach (var entry in property.Value.EnumerateObject())
+                        {
+                            var v = entry.Value;
+                            string themeId = v.GetProperty("ThemeId").GetString() ?? "custom";
+                            string label = v.GetProperty("Label").GetString() ?? "专属方案";
+                            string screenHex = NormalizeHex(v.GetProperty("ScreenColorHex").GetString());
+                            string lightHex = NormalizeHex(v.GetProperty("LightColorHex").GetString());
+                            int lightMode = v.GetProperty("LightMode").GetInt32();
+                            int lightSpeed = v.GetProperty("LightSpeed").GetInt32();
+                            settings.SongThemes[entry.Name] = new SavedSongTheme(themeId, label, screenHex, lightHex, lightMode, lightSpeed);
+                        }
+                        break;
+                    case nameof(CrossPlatformFallback): settings.CrossPlatformFallback = property.Value.GetBoolean(); break;
+                    case nameof(PaginationMode):
+                        settings.PaginationMode = property.Value.GetString() switch
+                        {
+                            "Adaptive" => LyricPaginationMode.Adaptive,
+                            "Fixed" => LyricPaginationMode.Fixed,
+                            "NativeScroll" => LyricPaginationMode.NativeScroll,
+                            _ => throw new InvalidDataException("分页模式无效。")
+                        };
+                        break;
+                    case nameof(ThemePreference):
+                        settings.ThemePreference = property.Value.GetString() switch
+                        {
+                            "system" or "light" or "dark" => property.Value.GetString()!,
+                            _ => throw new InvalidDataException("主题偏好无效。")
+                        };
+                        break;
+                    case nameof(ScreenColorHex): settings.ScreenColorHex = NormalizeHex(property.Value.GetString()); break;
+                    case nameof(SyncAtmosphereLight): settings.SyncAtmosphereLight = property.Value.GetBoolean(); break;
+                    case nameof(LightMode): settings.LightMode = property.Value.GetInt32(); break;
+                    case nameof(LightColorHex): settings.LightColorHex = NormalizeHex(property.Value.GetString()); break;
+                    case nameof(LightSpeed): settings.LightSpeed = property.Value.GetInt32(); break;
                     case nameof(OffsetMs): settings.OffsetMs = property.Value.GetInt32(); break;
                     case nameof(DisplayWidthUnits): settings.DisplayWidthUnits = property.Value.GetInt32(); break;
                     case nameof(PageHoldMs): settings.PageHoldMs = property.Value.GetInt32(); break;
@@ -159,7 +250,40 @@ internal sealed class ProbeSettings
         string fullPath = LocalPath(path);
         string directory = Path.GetDirectoryName(fullPath)!;
         if (!Directory.Exists(directory)) throw new DirectoryNotFoundException("配置父目录必须已存在。");
-        byte[] json = JsonSerializer.SerializeToUtf8Bytes(new { AutoRun, Mode = Mode.ToString(), Player = Player.ToString(), NetEaseBindings, SourceMappings = SourceMappings.ToDictionary(p => p.Key, p => new { Platform = p.Value.Platform.ToString(), p.Value.SongId }), OffsetMs, DisplayWidthUnits, PageHoldMs, ClockStyle, IdleClockEnabled, IdleClockDelayMs, TrackIntroEnabled, TrackIntroHoldMs, NoLyricsTitleHoldMs, PollIntervalMs, TrackSettleMs, RequestTimeoutMs, Bindings }, new JsonSerializerOptions { WriteIndented = true });
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            AutoRun,
+            Authorized,
+            DisplayContentMode = DisplayContentMode.ToString(),
+            AutoSongTheme,
+            ScrollLongTitle,
+            SongThemes,
+            CrossPlatformFallback,
+            PaginationMode = PaginationMode.ToString(),
+            ThemePreference,
+            ScreenColorHex,
+            SyncAtmosphereLight,
+            LightMode,
+            LightColorHex,
+            LightSpeed,
+            Mode = Mode.ToString(),
+            Player = Player.ToString(),
+            NetEaseBindings,
+            SourceMappings = SourceMappings.ToDictionary(p => p.Key, p => new { Platform = p.Value.Platform.ToString(), p.Value.SongId }),
+            OffsetMs,
+            DisplayWidthUnits,
+            PageHoldMs,
+            ClockStyle,
+            IdleClockEnabled,
+            IdleClockDelayMs,
+            TrackIntroEnabled,
+            TrackIntroHoldMs,
+            NoLyricsTitleHoldMs,
+            PollIntervalMs,
+            TrackSettleMs,
+            RequestTimeoutMs,
+            Bindings
+        }, new JsonSerializerOptions { WriteIndented = true });
         if (json.Length > MaxFileBytes) throw new InvalidDataException("配置超过 1MiB 上限。");
         string temporary = Path.Combine(directory, ".probe-settings-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
@@ -182,6 +306,20 @@ internal sealed class ProbeSettings
     {
         overrides.Validate();
         AutoRun = overrides.AutoRun;
+        Authorized = overrides.Authorized;
+        DisplayContentMode = overrides.DisplayContentMode;
+        AutoSongTheme = overrides.AutoSongTheme;
+        ScrollLongTitle = overrides.ScrollLongTitle;
+        SongThemes.Clear();
+        foreach (var kv in overrides.SongThemes) SongThemes[kv.Key] = kv.Value;
+        CrossPlatformFallback = overrides.CrossPlatformFallback;
+        PaginationMode = overrides.PaginationMode;
+        ThemePreference = overrides.ThemePreference;
+        ScreenColorHex = overrides.ScreenColorHex;
+        SyncAtmosphereLight = overrides.SyncAtmosphereLight;
+        LightMode = overrides.LightMode;
+        LightColorHex = overrides.LightColorHex;
+        LightSpeed = overrides.LightSpeed;
         Player = overrides.Player;
         Mode = overrides.Mode;
         TrackIntroEnabled = overrides.TrackIntroEnabled;
@@ -222,7 +360,31 @@ internal sealed class ProbeSettings
         if (PollIntervalMs is < 100 or > 1000) throw new InvalidDataException("会话轮询间隔必须在 100..1000 毫秒范围内。");
         if (TrackSettleMs is < 200 or > 5000) throw new InvalidDataException("曲目稳定等待必须在 200..5000 毫秒范围内。");
         if (RequestTimeoutMs is < 2000 or > 30000) throw new InvalidDataException("请求超时必须在 2000..30000 毫秒范围内。");
+        if (!Enum.IsDefined(DisplayContentMode)) throw new InvalidDataException("屏幕显示模式无效。");
+        if (!Enum.IsDefined(PaginationMode)) throw new InvalidDataException("分页模式无效。");
+        foreach (var pair in SongThemes)
+        {
+            if (pair.Value.LightMode is < 1 or > 6 || pair.Value.LightSpeed is < 1 or > 16)
+                throw new InvalidDataException("歌曲专属灯效参数越界。");
+            NormalizeHex(pair.Value.ScreenColorHex);
+            NormalizeHex(pair.Value.LightColorHex);
+        }
+        if (ThemePreference is not ("system" or "light" or "dark")) throw new InvalidDataException("主题偏好无效。");
+        if (LightMode is < 1 or > 6) throw new InvalidDataException("氛围灯模式必须在 1..6 范围内。");
+        if (LightSpeed is < 1 or > 16) throw new InvalidDataException("氛围灯速度必须在 1..16 范围内。");
+        ScreenColorHex = NormalizeHex(ScreenColorHex);
+        LightColorHex = NormalizeHex(LightColorHex);
         foreach (var binding in Bindings) ValidateBinding(binding.Key, binding.Value);
+    }
+
+    internal static string NormalizeHex(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) throw new InvalidDataException("颜色值不可为空。");
+        string trimmed = value.Trim();
+        if (trimmed.StartsWith('#')) trimmed = trimmed[1..];
+        if (trimmed.Length != 6 || trimmed.Any(c => !char.IsAsciiHexDigit(c)))
+            throw new InvalidDataException("颜色值必须为 6 位十六进制，例如 #FF9F43。");
+        return "#" + trimmed.ToUpperInvariant();
     }
 
     private static void ValidateBinding(string key, ProbeSongBinding? binding)

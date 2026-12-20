@@ -14,7 +14,7 @@ public sealed class LyricsDocument
     }
 
     // 同时间多行时返回输入顺序中的最后一行。
-    public LyricLine? GetLineAt(TimeSpan position)
+    public int GetLineIndexAt(TimeSpan position)
     {
         int low = 0, high = Lines.Count - 1, found = -1;
         while (low <= high)
@@ -30,6 +30,24 @@ public sealed class LyricsDocument
                 high = middle - 1;
             }
         }
-        return found < 0 ? null : Lines[found];
+        return found;
+    }
+
+    public LyricLine? GetLineAt(TimeSpan position)
+    {
+        int index = GetLineIndexAt(position);
+        return index < 0 ? null : Lines[index];
+    }
+
+    public TimeSpan? GetLineDurationAt(int index)
+    {
+        if (index < 0 || index >= Lines.Count) return null;
+        var current = Lines[index].Timestamp;
+        for (int i = index + 1; i < Lines.Count; i++)
+        {
+            if (Lines[i].Timestamp > current)
+                return Lines[i].Timestamp - current;
+        }
+        return null;
     }
 }

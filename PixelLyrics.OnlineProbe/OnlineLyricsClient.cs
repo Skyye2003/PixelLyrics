@@ -68,9 +68,8 @@ public sealed class OnlineLyricsClient : ILyricsSource
             var candidates = await SearchAsync(query, token);
             // 搜索摘要可能省略版本、地点或歌手，不在详情核验前按摘要过滤。
             var fresh = candidates.Where(c => requiredMid is null || c.Mid == requiredMid)
-                .Select(c => c.Mid).Distinct(StringComparer.Ordinal).Where(mid => !seen.Contains(mid)).ToArray();
-            if (seen.Count + fresh.Length > MaximumCandidates)
-                return new(MatchCategory.InvalidMetadata, null, []);
+                .Select(c => c.Mid).Distinct(StringComparer.Ordinal).Where(mid => !seen.Contains(mid))
+                .Take(Math.Max(0, MaximumCandidates - seen.Count)).ToArray();
             foreach (string mid in fresh)
             {
                 seen.Add(mid);
@@ -85,6 +84,7 @@ public sealed class OnlineLyricsClient : ILyricsSource
             // 整批候选核验完再判断歧义，严格匹配且时长差不超过一秒才提前停止。
             if (selection.Winner is { } winner && Math.Abs(winner.Details.Interval - seconds) <= 1)
                 return selection;
+            if (seen.Count >= MaximumCandidates) break;
         }
         return details.Count == 0 && seen.Count > 0 ? new(MatchCategory.InvalidMetadata, null, [])
             : SongMatcher.Rank(details, title, artist, album, seconds, artistAlias);

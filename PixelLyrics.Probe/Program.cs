@@ -75,7 +75,7 @@ internal static class Program
         {
             var device = ScreenOutput.Enumerate(true);
             if (device is null) return 3;
-            device.ShowLyric(" ");
+            device.ClearLyrics(force: true);
             Console.WriteLine(device.HasFailed ? "静态空白写入失败，屏幕可能仍有残留。" : "静态空白写入已返回，请确认滚动是否停止。");
             return device.HasFailed ? 5 : 0;
         }
@@ -200,6 +200,7 @@ internal static class Program
         {
             screen.DisplayWidthUnits = widthUnits ?? settings.DisplayWidthUnits;
             screen.PageHoldMs = pageHoldMs ?? settings.PageHoldMs;
+            screen.PaginationMode = settings.PaginationMode;
         }
         if (options.ScreenSequence) return await RunScreenSequenceAsync(screen!, cancellationToken);
         if (options.TestScreen && !screen!.Test()) return 5;

@@ -110,13 +110,11 @@ public sealed class NetEaseLyricsClient : ILyricsSource
         string text = lyric.GetString()!;
         if (string.IsNullOrWhiteSpace(text)) throw new NoLyricsException("网易云返回空歌词。");
         if (!text.Contains('[') && !text.Contains(']')) throw new UntimedLyricsException();
-        // NetEase's web player reads this observed tag as 0 seconds (parseFloat("00.00-1")).
-        // Only normalize the verified spelling, at a line's leading tag; keep other malformed tags invalid.
-        string normalized = string.Join("\n", text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(line =>
-            line.StartsWith("[00:00.00-1]", StringComparison.Ordinal) ? "[00:00.00]" + line[12..] : line));
-        var parsed = LrcParser.Parse(normalized);
-        if (parsed.Errors.Count != 0 || !parsed.Document.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Text)))
-            throw new NetEaseLrcException(parsed.Errors.FirstOrDefault());
+        var parsed = LrcParser.ParseTolerant(text);
+        if (!parsed.Document.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Text)))
+            throw new UntimedLyricsException();
+        if (LrcParser.IsPlaceholderLyrics(parsed.Document))
+            throw new NoLyricsException("网易云返回纯音乐占位歌词。");
         return new(text, parsed.Document, new Dictionary<string, string>());
     }
     public Task<string[]> SearchIdsAsync(string query, CancellationToken token = default) => Request("/api/search/get", token, root =>
@@ -155,13 +153,14 @@ public sealed class NetEaseLyricsClient : ILyricsSource
             }, new() { ["s"] = query, ["type"] = "1", ["limit"] = "20", ["offset"] = "0" });
             foreach (string id in ids.Distinct().Where(id => requiredMid is null || id == requiredMid))
             {
+                if (seen.Count >= OnlineLyricsClient.MaximumCandidates) break;
                 if (!seen.Add(id)) continue;
-                if (seen.Count > OnlineLyricsClient.MaximumCandidates) return new(MatchCategory.InvalidMetadata, null, []);
                 await Check();
                 try { details.Add(await GetDetailsAsync(id, token)); } catch (CandidateMetadataException) { }
             }
             var selection = SongMatcher.Rank(details, title, artist, album, seconds, artistAlias);
             if (selection.Winner is { } winner && Math.Abs(winner.Details.Interval - seconds) <= 1) return selection;
+            if (seen.Count >= OnlineLyricsClient.MaximumCandidates) break;
         }
         return details.Count == 0 && seen.Count > 0 ? new(MatchCategory.InvalidMetadata, null, [])
             : SongMatcher.Rank(details, title, artist, album, seconds, artistAlias);

@@ -1,12 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" shape-rendering="crispEdges">
-  <title>PixelLyrics</title>
-  <desc>深色像素显示屏，紫蓝歌词行与青绿色双音符。</desc>
-  <path fill="#7775FF" d="M32 16h192v16h16v176h-16v16H32v-16H16V32h16z"/>
-  <path fill="#121A36" d="M40 32h176v16h8v144h-16v16H48v-16H32V48h8z"/>
-  <path fill="#313B67" d="M64 224h128v16H64z"/>
-  <path fill="#AAA5FF" d="M48 64h80v16H48z"/>
-  <path fill="#7775FF" d="M48 96h64v16H48zM48 128h48v16H48z"/>
-  <path fill="#38E5CB" d="M144 64h48v16h-32v72h-16zM176 80h16v88h-16zM128 144h16v16h16v16h-32v-16h-16v-16zM160 160h16v16h16v16h-32v-16h-16v-16z"/>
-  <path fill="#38E5CB" d="M48 176h16v16H48z"/>
-  <path fill="#536392" d="M80 176h32v16H80z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="#0D0E11" stroke="#2B303A" stroke-width="8" />
+  <rect x="36" y="36" width="184" height="184" rx="34" fill="#14171E" />
+
+  <!-- Row 0: lit, lit, off -->
+  <circle cx="76" cy="76" r="25" fill="#FF8A3D" fill-opacity="0.28" />
+  <circle cx="76" cy="76" r="18" fill="#FF8A3D" />
+  <circle cx="76" cy="76" r="9" fill="#FFBA7A" />
+
+  <circle cx="128" cy="76" r="25" fill="#FF8A3D" fill-opacity="0.28" />
+  <circle cx="128" cy="76" r="18" fill="#FF8A3D" />
+  <circle cx="128" cy="76" r="9" fill="#FFBA7A" />
+
+  <circle cx="180" cy="76" r="14" fill="#282D38" />
+
+  <!-- Row 1: lit, off, lit -->
+  <circle cx="76" cy="128" r="25" fill="#FF8A3D" fill-opacity="0.28" />
+  <circle cx="76" cy="128" r="18" fill="#FF8A3D" />
+  <circle cx="76" cy="128" r="9" fill="#FFBA7A" />
+
+  <circle cx="128" cy="128" r="14" fill="#282D38" />
+
+  <circle cx="180" cy="128" r="25" fill="#FF8A3D" fill-opacity="0.28" />
+  <circle cx="180" cy="128" r="18" fill="#FF8A3D" />
+  <circle cx="180" cy="128" r="9" fill="#FFBA7A" />
+
+  <!-- Row 2: lit, lit, off -->
+  <circle cx="76" cy="180" r="25" fill="#FF8A3D" fill-opacity="0.28" />
+  <circle cx="76" cy="180" r="18" fill="#FF8A3D" />
+  <circle cx="76" cy="180" r="9" fill="#FFBA7A" />
+
+  <circle cx="128" cy="180" r="25" fill="#FF8A3D" fill-opacity="0.28" />
+  <circle cx="128" cy="180" r="18" fill="#FF8A3D" />
+  <circle cx="128" cy="180" r="9" fill="#FFBA7A" />
+
+  <circle cx="180" cy="180" r="14" fill="#282D38" />
+
+  <!-- Halo ambient strip -->
+  <rect x="76" y="224" width="104" height="8" rx="4" fill="#FF8A3D" />
 </svg>

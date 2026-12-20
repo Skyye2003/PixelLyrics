@@ -193,9 +193,11 @@ internal static class Protocol
             catch (FormatException) { throw new ProbeException("不是明文 LRC 或普通 Base64。"); }
             catch (DecoderFallbackException) { throw new ProbeException("Base64 内容不是严格 UTF-8。"); }
         }
-        var parsed = LrcParser.Parse(text);
-        if (parsed.Errors.Count != 0 || !parsed.Document.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Text)))
-            throw new ProbeException($"非有效普通 LRC（解析错误 {parsed.Errors.Count}）。");
+        var parsed = LrcParser.ParseTolerant(text);
+        if (!parsed.Document.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Text)))
+            throw new ProbeException("非有效普通 LRC（解析错误 0）。");
+        if (LrcParser.IsPlaceholderLyrics(parsed.Document))
+            throw new NoLyricsException("无歌词。");
         var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match match in Regex.Matches(text, @"(?m)^\s*\[(ti|ar|al|by|re|ve|length|au|offset):([^\]\r\n]*)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             metadata[match.Groups[1].Value] = match.Groups[2].Value;

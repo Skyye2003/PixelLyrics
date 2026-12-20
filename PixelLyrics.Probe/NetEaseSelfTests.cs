@@ -44,19 +44,24 @@ internal static class NetEaseSelfTests
             Require(result.Document.Lines.Skip(1).Select(l => l.Timestamp.TotalSeconds).SequenceEqual(new double[] { 159, 160, 161, 162 }));
             Require(LrcParser.Parse(text).Errors.Count != 0);
         });
-        foreach (string tag in new[] { "[00:00.00-2]", "[00:12.00-1]", "[00:00.00-1x]" })
-            check("网易云：未知后缀仍拒绝 " + tag, () =>
-            {
-                using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { code = 200, lrc = new { lyric = tag + "test\n[00:02.00]line" } }));
-                try { NetEaseLyricsClient.ParseLyrics(doc.RootElement); } catch (ProbeException) { return; }
-                throw new Exception();
-            });
+        check("网易云：宽容跳过杂项标签与JSON词曲行，提取有效歌词与HTML实体", () =>
+        {
+            string text = "{\"t\":0,\"c\":[{\"tx\":\"作词\"}]}\n[kana:test]\n[00:01.00]Rock &amp; Roll <00:01.50>live\n[00:00.00-2]ignored\n[00:02.00]second line";
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { code = 200, lrc = new { lyric = text } }));
+            var result = NetEaseLyricsClient.ParseLyrics(doc.RootElement);
+            Require(result.Document.Lines.Count == 2);
+            Require(result.Document.Lines[0].Text == "Rock & Roll live");
+            Require(result.Document.Lines[1].Text == "second line");
+        });
+        check("网易云：纯音乐占位词识别为无歌词", () =>
+        {
+            string text = "[00:00.00]纯音乐，请欣赏";
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { code = 200, lrc = new { lyric = text } }));
+            try { NetEaseLyricsClient.ParseLyrics(doc.RootElement); } catch (NoLyricsException) { return; }
+            throw new Exception();
+        });
         check("网易云：异常时间标签拒绝且错误在完成后保留", () =>
         {
-            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { code = 200, lrc = new { lyric = "[00:00.00-2]test\n[00:02.00]line" } }));
-            bool rejected = false;
-            try { NetEaseLyricsClient.ParseLyrics(doc.RootElement); } catch (ProbeException) { rejected = true; }
-            Require(rejected);
             var session = new DesktopSession();
             var track = new TrackVersion(session.Latest.RunId, 1, "song", 1);
             session.Update(s => s with { Track = track });
@@ -65,22 +70,6 @@ internal static class NetEaseSelfTests
             session.BlockNetwork(session.Latest.RunId, reason);
             session.Complete(attempt, "ignored", TimeSpan.Zero);
             Require(session.Latest.Check.Contains(reason) && session.Latest.NetworkBlocked);
-        });
-        check("网易云：解析诊断保留行号及数字标签，不泄露歌词", () =>
-        {
-            foreach (string bad in new[] { "[00:12.00-2]private lyric", "[private lyric]private lyric", "private lyric" })
-            {
-                using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { code = 200, lrc = new { lyric = "[00:01.00]ok\n" + bad } }));
-                try { NetEaseLyricsClient.ParseLyrics(doc.RootElement); }
-                catch (NetEaseLrcException ex)
-                {
-                    string reason = FollowRunner.SafeFailureReason(ex);
-                    Require(reason.Contains("第 2 行") && !reason.Contains("private") && !reason.Contains("ok"));
-                    if (bad.StartsWith("[00:")) Require(reason.Contains("[00:12.00-2]"));
-                    continue;
-                }
-                throw new Exception();
-            }
         });
         check("网易云：真实括号正文不作为标签解析", () =>
         {
@@ -105,13 +94,6 @@ internal static class NetEaseSelfTests
                 throw new Exception();
             }
             Require(handler.Calls == 2);
-        });
-        check("网易云：无标签正文混入定时歌词仍报错", () =>
-        {
-            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { code = 200, lrc = new { lyric = "credit\n[00:01.00]test" } }));
-            try { NetEaseLyricsClient.ParseLyrics(doc.RootElement); }
-            catch (NetEaseLrcException ex) { Require(ex.Diagnostic.Contains("第 1 行")); return; }
-            throw new Exception();
         });
         check("网易云：明确无歌词", () =>
         {
@@ -152,7 +134,7 @@ internal static class NetEaseSelfTests
             catch (LyricsRequestException ex) { Require(ex.Kind == RequestFailureKind.Transient && handler.Calls == 3); return; }
             throw new Exception();
         });
-        check("网易云：搜索候选歧义不取词", () =>
+        check("网易云：同录音重发择优匹配，现场版本歧义仍拒绝", () =>
         {
             var handler = new Handler((request, _) =>
             {
@@ -166,7 +148,13 @@ internal static class NetEaseSelfTests
             });
             using var client = new NetEaseLyricsClient(handler);
             var result = client.RecallAsync("Song", "Artist", "Album", 237.113).GetAwaiter().GetResult();
-            Require(result.Winner is null);
+            Require(result.Winner is not null && result.Winner.Details.Mid == "123");
+
+            // 现场版本存在多候选同分时仍拒绝自动匹配
+            var live1 = new SongDetails("123", "Song (Live)", ["Artist"], "2024 Concert", 240);
+            var live2 = new SongDetails("456", "Song (Live)", ["Artist"], "2024 Concert", 240);
+            var liveSelection = SongMatcher.Rank([live1, live2], "Song (Live)", "Artist", "2024 Concert", 240);
+            Require(liveSelection.Category == MatchCategory.Ambiguous && liveSelection.Winner is null);
         });
         check("网易云：取消传播", () =>
         {

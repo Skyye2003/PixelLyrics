@@ -24,8 +24,12 @@
                    AppRelativeDotNet="$(AppHostRelativeDotNet)" />
   </Target>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3124.44" />
     <EmbeddedResource Include="Assets/pixellyrics-notification.wav" LogicalName="PixelLyrics.Notification.wav" />
     <None Update="Assets/pixellyrics.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\frontend\dist\**\*" Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+             Condition="Exists('..\frontend\dist\index.html')" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <ProjectReference Include="../PixelLyrics.Core/PixelLyrics.Core.csproj" />

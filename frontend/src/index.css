@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+:root {
+  --bg-chassis: #f2f1ee;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eae8e3;
+  --bg-hover: #e5e3dd;
+  --border-hairline: rgba(20, 22, 27, 0.09);
+  --border-strong: rgba(20, 22, 27, 0.16);
+  --ink-primary: #14161b;
+  --ink-secondary: #5c626f;
+  --ink-muted: #8b919e;
+  --accent: #e86a17;
+  --accent-soft: rgba(232, 106, 23, 0.12);
+  --accent-ink: #ffffff;
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --bezel-bg: #0a0b0e;
+  --bezel-border: rgba(255, 255, 255, 0.08);
+  color-scheme: light;
+}
+
+.dark {
+  --bg-chassis: #0d0e11;
+  --bg-surface: #15171c;
+  --bg-subtle: #1c1f26;
+  --bg-hover: #232730;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --ink-primary: #f2f2f0;
+  --ink-secondary: #989da8;
+  --ink-muted: #656b76;
+  --accent: #ff8a3d;
+  --accent-soft: rgba(255, 138, 61, 0.15);
+  --accent-ink: #12100e;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --bezel-bg: #07080a;
+  --bezel-border: rgba(255, 255, 255, 0.1);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-chassis);
+  color: var(--ink-primary);
+  font-family: "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  user-select: none;
+  overflow: hidden;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.lyrics-fade-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.9) 14%,
+    rgba(0, 0, 0, 1) 50%,
+    rgba(0, 0, 0, 0.9) 86%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.9) 14%,
+    rgba(0, 0, 0, 1) 50%,
+    rgba(0, 0, 0, 0.9) 86%,
+    transparent 100%
+  );
+}
+
+/* Subtle slim scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Tactile hardware range slider */
+input[type="range"].hw-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  outline: none;
+}
+
+input[type="range"].hw-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+input[type="range"].hw-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}

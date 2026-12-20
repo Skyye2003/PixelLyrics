@@ -210,7 +210,25 @@ public static class SongMatcher
             ? all[0].Category : MatchCategory.NoMatch, null, all);
         if (viable[0].Score < MinimumScore) return new(MatchCategory.BelowThreshold, null, all);
         if (viable.Length > 1 && viable[0].Score - viable[1].Score < MinimumLead)
+        {
+            // 非现场录音的同一首歌常在精选集/单曲/原专辑重复发行，若歌名版本一致且时长差 <= 2s 则择优不判歧义。
+            var first = viable[0].Details;
+            var second = viable[1].Details;
+            var t1 = Title(first.Title);
+            var t2 = Title(second.Title);
+            bool isLive = t1.Versions.Split('/').Contains("LIVE") || t2.Versions.Split('/').Contains("LIVE");
+            if (!isLive && t1.Body == t2.Body && t1.Versions == t2.Versions
+                && Math.Abs(first.Interval - second.Interval) <= 2.0)
+            {
+                var best = viable
+                    .Where(v => v.Score >= viable[0].Score - MinimumLead)
+                    .OrderByDescending(v => v.Score)
+                    .ThenBy(v => Math.Abs(v.Details.Interval - seconds))
+                    .First();
+                return new(MatchCategory.Accepted, best, all);
+            }
             return new(MatchCategory.Ambiguous, null, all);
+        }
         return new(MatchCategory.Accepted, viable[0], all);
     }
 }

@@ -22,7 +22,7 @@ internal static class DesktopHost
                 {
                     ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown
                 };
-                using var window = new DesktopWindow(startInTray);
+                using var window = new WebViewDesktopWindow(startInTray);
                 result = application.Run(window);
             }
             catch (Exception exception)

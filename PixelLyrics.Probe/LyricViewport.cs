@@ -10,13 +10,21 @@ internal static class LyricViewport
     internal const int WidthUnits = 32; // 16 CJK / approximately 32 ASCII, based on documented static text limit.
     internal const int HoldMs = 2800;
 
-    internal static string Frame(string text, TimeSpan lineElapsed, int widthUnits = WidthUnits, int holdMs = HoldMs)
+    internal const int MinAdaptiveHoldMs = 900;
+
+    internal static string Frame(string text, TimeSpan lineElapsed, int widthUnits = WidthUnits, int holdMs = HoldMs, TimeSpan? lineDuration = null)
     {
         if (holdMs is < 500 or > 10000) throw new ArgumentOutOfRangeException(nameof(holdMs), "分页停留必须在 500..10000 毫秒范围内。");
         var pages = Pages(text, widthUnits);
         if (pages.Count == 0) return string.Empty;
+        double effectiveHoldMs = holdMs;
+        if (lineDuration is { } duration && duration > TimeSpan.Zero && pages.Count > 1)
+        {
+            double perPage = duration.TotalMilliseconds / pages.Count;
+            effectiveHoldMs = Math.Clamp(perPage, Math.Min(MinAdaptiveHoldMs, holdMs), holdMs);
+        }
         // No looping or blank gap: retain the last page until the next lyric line.
-        int index = (int)Math.Min(pages.Count - 1, Math.Floor(Math.Max(0, lineElapsed.TotalMilliseconds) / holdMs));
+        int index = (int)Math.Min(pages.Count - 1, Math.Floor(Math.Max(0, lineElapsed.TotalMilliseconds) / effectiveHoldMs));
         return pages[index];
     }
 
