@@ -69,7 +69,7 @@ internal sealed record DesktopSnapshot(Guid RunId, bool Running = true, bool Sto
     string? Album = null, double PositionMs = 0, double DurationMs = 0, string? CurrentFrameText = null,
     string ScreenMode = "idle", int ActiveClockStyle = 1, MusicPlayer? LyricsPlatform = null, bool FallbackUsed = false,
     IReadOnlyList<LiveLyricLine>? LiveLines = null, int ActiveLineIndex = -1, DeviceDiagnostics? Device = null,
-    SongTheme? ActiveSongTheme = null, string ScreenTextEffect = "static");
+    SongTheme? ActiveSongTheme = null, string ScreenTextEffect = "static", string? LyricsProvider = null);
 
 // 每次运行独享；只有一个最新快照和一个待处理命令，不向 Dispatcher 堆积事件。
 internal sealed class DesktopSession
@@ -78,6 +78,7 @@ internal sealed class DesktopSession
     internal System.Diagnostics.Stopwatch Clock { get; } = System.Diagnostics.Stopwatch.StartNew();
     private readonly object sync = new();
     internal readonly Dictionary<MusicPlayer, RequestRecovery> Recoveries = new() { [MusicPlayer.QQMusic] = new(true), [MusicPlayer.NetEaseMusic] = new(true) };
+    internal RequestRecovery LrclibRecovery { get; } = new(true);
     private SourceChoice? sourceChoice;
     internal volatile bool SourceReminderSuppressed;
     private TaskCompletionSource<bool>? sourceCompletion;

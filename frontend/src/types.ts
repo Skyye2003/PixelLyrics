@@ -100,6 +100,7 @@ export interface AppState {
   trial: boolean;
   source?: MusicPlayer | null;
   lyricsPlatform?: MusicPlayer | null;
+  lyricsProvider?: string | null;
   fallbackUsed: boolean;
   sourceNotice: string;
   currentFrameText?: string | null;

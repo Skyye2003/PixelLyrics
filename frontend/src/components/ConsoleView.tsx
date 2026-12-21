@@ -209,12 +209,12 @@ export function ConsoleView({
                   {playerLabel(state.source)}
                 </span>
               )}
-              {state.fallbackUsed && state.lyricsPlatform && (
+              {state.fallbackUsed && (state.lyricsProvider || state.lyricsPlatform) && (
                 <span
                   className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                   style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                 >
-                  {playerLabel(state.lyricsPlatform)} · 兜底
+                  {state.lyricsProvider ?? playerLabel(state.lyricsPlatform)} · 兜底
                 </span>
               )}
               {state.trial && (

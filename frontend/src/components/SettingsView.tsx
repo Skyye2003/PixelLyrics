@@ -74,8 +74,8 @@ export function SettingsView({ state, onPatchSettings, onClearLogs, onOpenLogsFo
           />
 
           <ToggleItem
-            title="跨平台自动兜底（QQ ↔ 网易云）"
-            desc="当前播放器平台无结果或无时间轴时，自动尝试另一平台"
+            title="跨平台自动兜底（QQ ↔ 网易云 → LRCLIB）"
+            desc="主平台无结果、无明文歌词或无时间轴时，自动按序尝试另一国内平台与开源 LRCLIB 词库"
             checked={settings.crossPlatformFallback}
             onChange={(v) => void onPatchSettings({ crossPlatformFallback: v })}
           />

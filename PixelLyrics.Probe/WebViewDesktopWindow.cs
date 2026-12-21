@@ -63,8 +63,9 @@ internal sealed class WebViewDesktopWindow : Window, IDisposable
     private string? _lastPushedStateHash;
     private HwndSource? _hwndSource;
     private IntPtr _hidNotifyHandle;
+    private RegisteredWaitHandle? _wakeWaitHandle;
 
-    internal WebViewDesktopWindow(bool startInTray = false)
+    internal WebViewDesktopWindow(bool startInTray = false, EventWaitHandle? wakeEvent = null)
     {
         _settingsPath = ProbeSettings.DefaultUserSettingsPath();
         ProbeSettings.MigrateLegacySettingsIfNeeded(_settingsPath, Path.Combine(AppContext.BaseDirectory, "desktop-settings.json"));
@@ -122,6 +123,20 @@ internal sealed class WebViewDesktopWindow : Window, IDisposable
             ShowInTaskbar = false;
             WindowState = WindowState.Minimized;
             Visibility = Visibility.Hidden;
+        }
+
+        if (wakeEvent is not null)
+        {
+            _wakeWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                wakeEvent,
+                (_, timedOut) =>
+                {
+                    if (!timedOut && !_disposed)
+                        _ = Dispatcher.BeginInvoke(RestoreFromTray);
+                },
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
         }
     }
 
@@ -238,10 +253,11 @@ internal sealed class WebViewDesktopWindow : Window, IDisposable
         return menu;
     }
 
-    private void RestoreFromTray()
+    internal void RestoreFromTray()
     {
         ShowInTaskbar = true;
         Visibility = Visibility.Visible;
+        Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
         Topmost = true;
@@ -510,6 +526,7 @@ internal sealed class WebViewDesktopWindow : Window, IDisposable
             trial = snap?.Trial ?? false,
             source = snap?.Source?.ToString(),
             lyricsPlatform = snap?.LyricsPlatform?.ToString(),
+            lyricsProvider = snap?.LyricsProvider,
             fallbackUsed = snap?.FallbackUsed ?? false,
             sourceNotice = snap?.SourceNotice ?? "",
             currentFrameText = snap?.CurrentFrameText,
@@ -1098,6 +1115,8 @@ internal sealed class WebViewDesktopWindow : Window, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _wakeWaitHandle?.Unregister(null);
+        _wakeWaitHandle = null;
         Program.DesktopLog -= OnDesktopLog;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;

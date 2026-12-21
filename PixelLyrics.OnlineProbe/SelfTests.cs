@@ -185,10 +185,19 @@ internal static class SelfTests
         Test("时长巨大差距拒绝", () => Assert(SongMatcher.Evaluate(free, free.Title, freeArtist, "Album", 400).Category == MatchCategory.DurationConflict));
         Test("时长评分渐进且阈值生效", () => Assert(SongMatcher.Evaluate(free, free.Title, freeArtist, "Album", 257).Score > SongMatcher.Evaluate(free, free.Title, freeArtist, "Album", 262).Score
             && SongMatcher.Rank([free], free.Title, freeArtist, "Album", 264).Category == MatchCategory.BelowThreshold));
-        Test("同分候选歧义", () => Assert(SongMatcher.Rank([free, free with { Mid = "two" }], free.Title, freeArtist, "Album", 254).Category == MatchCategory.Ambiguous));
+        Test("非现场同录重发择优而现场同分仍判歧义", () =>
+        {
+            Assert(SongMatcher.Rank([free, free with { Mid = "two" }], free.Title, freeArtist, "Album", 254).Category == MatchCategory.Accepted);
+            var liveFree = free with { Title = free.Title + " (Live)" };
+            Assert(SongMatcher.Rank([liveFree, liveFree with { Mid = "two" }], liveFree.Title, freeArtist, "Album", 254).Category == MatchCategory.Ambiguous);
+        });
         Test("领先不足拒绝", () => Assert(SongMatcher.Rank([free, free with { Mid = "two", Interval = 257 }], free.Title, freeArtist, "Album", 254).Category == MatchCategory.Ambiguous));
         Test("领先达到边界自动选择且与输入顺序无关", () => Assert(SongMatcher.Rank([free with { Mid = "two", Album = "Other" }, free], free.Title, freeArtist, "Album", 254).Winner?.Details.Mid == "free"));
-        Test("第二名低于阈值仍参与领先差", () => Assert(SongMatcher.Rank([free with { Interval = 262 }, free with { Mid = "two", Interval = 263 }], free.Title, freeArtist, "Album", 254).Category == MatchCategory.Ambiguous));
+        Test("现场版本第二名低于阈值仍参与领先差", () =>
+        {
+            var liveFree = free with { Title = free.Title + " (Live)" };
+            Assert(SongMatcher.Rank([liveFree with { Interval = 262 }, liveFree with { Mid = "two", Interval = 263 }], liveFree.Title, freeArtist, "Album", 254).Category == MatchCategory.Ambiguous);
+        });
         Test("空候选与硬冲突分类", () => Assert(SongMatcher.Rank([], free.Title, freeArtist, "Album", 254).Category == MatchCategory.NoCandidates
             && SongMatcher.Rank([free with { Title = "Other" }], free.Title, freeArtist, "Album", 254).Category == MatchCategory.TitleConflict));
         Test("缺字段候选跳过后同客户端继续", () =>
@@ -319,7 +328,7 @@ internal static class SelfTests
             Assert(client.RecallAsync("Last Dance (Live)", "徐佳莹", "", 289.939).GetAwaiter().GetResult().Category == MatchCategory.VersionConflict);
             Assert(searches == 3 && handler.Count == 4);
         });
-        Test("跨阶段候选累计上限二十，溢出不截断后自动误选", () =>
+        Test("跨阶段候选累计上限二十到达后停止多余搜索", () =>
         {
             int searches = 0;
             var handler = new FakeHandler(request => request.Method == HttpMethod.Get
@@ -327,7 +336,7 @@ internal static class SelfTests
                 : JsonResponse("{\"code\":0,\"req_1\":{\"code\":0,\"data\":{\"track_info\":{}}}}"));
             using var client = new OnlineLyricsClient(handler);
             Assert(client.RecallAsync("Last Dance (Live)", "徐佳莹", "", 289.939).GetAwaiter().GetResult().Category == MatchCategory.InvalidMetadata);
-            Assert(handler.Count == 22 && searches == 2);
+            Assert(handler.Count == 21 && searches == 1);
         });
         foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden })
             Test("召回第二阶段权限错误停止后续请求 " + status, () =>
@@ -359,6 +368,56 @@ internal static class SelfTests
                 catch (OperationCanceledException) { }
                 Assert(handler.Count == 1);
             });
+        Test("QQ桌面完整搜索解析含grp子版本与去重", () =>
+        {
+            const string desktopJson = """{"code":0,"req_1":{"code":0,"data":{"body":{"song":{"list":[{"mid":"m1","title":"晴天","singer":[{"name":"周杰伦"}],"grp":[{"mid":"m2","title":"晴天 (Live)","singer":[{"name":"周杰伦"}]},{"mid":"m1","title":"晴天","singer":[{"name":"周杰伦"}]}]},{"mid":"m3","name":"晴天","singer":[{"name":"歌手A"},{"name":"歌手B"}]}]}}}}}""";
+            var parsed = Protocol.DesktopSearchCandidates(desktopJson);
+            Assert(parsed.Count == 3 && parsed[0].Mid == "m1" && parsed[1].Mid == "m2" && parsed[2].Mid == "m3" && parsed[2].Singer == "歌手A / 歌手B");
+        });
+        Test("QQ桌面搜索优先，遇code 2001无感降级smartbox且不触发限流锁死", () =>
+        {
+            int postCalls = 0, getCalls = 0;
+            var handler = new FakeHandler(request =>
+            {
+                if (request.Method == HttpMethod.Post)
+                {
+                    postCalls++;
+                    return JsonResponse("""{"code":0,"req_1":{"code":2001,"data":{"body":{"song":{"list":[]}}}}}""");
+                }
+                getCalls++;
+                return JsonResponse(search);
+            });
+            using var client = new OnlineLyricsClient(handler, useDesktopSearch: true);
+            var list = client.SearchAsync("A Song").GetAwaiter().GetResult();
+            Assert(list.Count == 3 && postCalls == 1 && getCalls == 1 && !client.Recovery.AccessDenied);
+        });
+        Test("LRCLIB 精确查询命中同步LRC且忽略纯音乐/无时间轴", () =>
+        {
+            const string lrclibExact = """{"id":1250,"trackName":"Shape of You","artistName":"Ed Sheeran","albumName":"","duration":234,"instrumental":false,"syncedLyrics":"[00:01.00]Line 1\n[00:05.00]Line 2"}""";
+            var handler = new FakeHandler(request =>
+            {
+                Assert(!request.Headers.Contains("Cookie") && request.RequestUri!.AbsolutePath == "/api/get");
+                return JsonResponse(lrclibExact);
+            });
+            using var client = new LrclibLyricsClient(handler);
+            var matched = client.FindVerifiedLyricsAsync("Shape of You", "Ed Sheeran", "Divide", 233.6).GetAwaiter().GetResult();
+            Assert(matched is not null && matched.Details.Mid == "lrclib:1250" && matched.Lyrics.Document.Lines.Count == 2 && handler.Count == 1);
+        });
+        Test("LRCLIB /api/get 404后转/api/search跳过纯音乐与无时间轴并拒绝Live串版", () =>
+        {
+            const string lrclibSearch = """[{"id":1,"trackName":"Shape of You","artistName":"Ed Sheeran","albumName":"Divide","duration":234,"instrumental":true,"syncedLyrics":"[00:01.00]Fake"},{"id":2,"trackName":"Shape of You","artistName":"Ed Sheeran","albumName":"Divide","duration":234,"instrumental":false,"syncedLyrics":null,"plainLyrics":"unsynced"},{"id":3,"trackName":"Shape of You (Live)","artistName":"Ed Sheeran","albumName":"Live","duration":234,"instrumental":false,"syncedLyrics":"[00:01.00]Live line"},{"id":4,"trackName":"Shape of You","artistName":"Ed Sheeran","albumName":"Divide","duration":234,"instrumental":false,"syncedLyrics":"[00:01.00]Studio line"}]""";
+            var handler = new FakeHandler(request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/get")
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                return JsonResponse(lrclibSearch);
+            });
+            using var client = new LrclibLyricsClient(handler);
+            var matched = client.FindVerifiedLyricsAsync("Shape of You", "Ed Sheeran", "Divide", 234).GetAwaiter().GetResult();
+            Assert(matched is not null && matched.Details.Mid == "lrclib:4" && matched.Lyrics.Document.Lines[0].Text == "Studio line");
+            var liveOnly = client.FindVerifiedLyricsAsync("Shape of You (Live)", "Ed Sheeran", "Other", 234).GetAwaiter().GetResult();
+            Assert(liveOnly is not null && liveOnly.Details.Mid == "lrclib:3");
+        });
         Console.WriteLine($"离线自测完成：{passed} 通过，{failed} 失败；仅内存假响应，未联网、未写出歌词。");
         return failed == 0 ? 0 : 1;
     }

@@ -1015,6 +1015,36 @@ internal static class ProbeSelfTests
                 }
                 throw new Exception();
             });
+            Check("三级兜底链路：主平台无词→另一国内平台无匹配→LRCLIB兜底命中", () =>
+            {
+                var track = new PixelLyrics.Core.SongIdentity("Shape of You", "Ed Sheeran", "Divide", TimeSpan.FromSeconds(234));
+                using var primary = new PixelLyrics.OnlineProbe.OnlineLyricsClient(new OfflineHandler(req =>
+                {
+                    if (req.Method == System.Net.Http.HttpMethod.Get)
+                        return new(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent("""{"code":0,"data":{"song":{"itemlist":[{"mid":"qq1","name":"Shape of You","singer":"Ed Sheeran"}]}}}""") };
+                    string body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    if (body.Contains("get_song_detail_yqq"))
+                        return new(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent("""{"code":0,"req_1":{"code":0,"data":{"track_info":{"mid":"qq1","title":"Shape of You","singer":[{"name":"Ed Sheeran"}],"album":{"title":"Divide"},"interval":234}}}}""") };
+                    return new(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent("""{"code":0,"req_1":{"code":0,"data":{"lyric":""}}}""") };
+                }));
+                using var alternate = new PixelLyrics.OnlineProbe.NetEaseLyricsClient(new OfflineHandler(_ =>
+                    new(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent("""{"code":200,"result":{"songs":[]}}""") }));
+                using var lrclib = new PixelLyrics.OnlineProbe.LrclibLyricsClient(new OfflineHandler(_ =>
+                    new(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent("""{"id":777,"trackName":"Shape of You","artistName":"Ed Sheeran","albumName":"Divide","duration":234,"instrumental":false,"syncedLyrics":"[00:01.00]Fallback line"}""") }));
+                var loaded = FollowRunner.LoadAsync(track, null, CancellationToken.None, testClient: primary,
+                    player: MusicPlayer.QQMusic, crossPlatformFallback: true,
+                    testAlternateClient: alternate, testLrclibClient: lrclib).GetAwaiter().GetResult();
+                if (!loaded.FallbackUsed || loaded.ProviderName != "LRCLIB" || loaded.Document.Lines.Count != 1)
+                    throw new Exception();
+            });
+            Check("单实例命名事件唤醒信号正常触发与无实例返回false", () =>
+            {
+                string testEventName = "Local\\PixelLyrics.TestWake." + Guid.NewGuid().ToString("N");
+                if (DesktopHost.TrySignalExistingInstance(testEventName)) throw new Exception();
+                using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, testEventName);
+                if (!DesktopHost.TrySignalExistingInstance(testEventName)) throw new Exception();
+                if (!wake.WaitOne(TimeSpan.FromMilliseconds(500))) throw new Exception();
+            });
         }
         finally { Directory.Delete(directory, recursive: true); }
         Console.WriteLine($"Probe 离线参数/配置自测：{passed} 通过，{failed} 失败；未访问 GSMTC、HTTP 或设备。");

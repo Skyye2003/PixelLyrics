@@ -19,17 +19,19 @@ public sealed class OnlineLyricsClient : ILyricsSource
     public RequestRecovery Recovery { get; set; } = new();
     public Func<CancellationToken, Task>? BeforeRequest { get; set; }
     public Action<RequestNotice>? Report { get; set; }
+    public bool UseDesktopSearch { get; set; } = true;
 
     public OnlineLyricsClient(int timeoutMs = 10000) : this(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false, Credentials = null,
         ConnectTimeout = TimeSpan.FromMilliseconds(timeoutMs)
-    }, timeoutMs) { }
+    }, timeoutMs, useDesktopSearch: true) { }
 
-    internal OnlineLyricsClient(HttpMessageHandler handler, int timeoutMs = 10000)
+    internal OnlineLyricsClient(HttpMessageHandler handler, int timeoutMs = 10000, bool useDesktopSearch = false)
     {
         if (timeoutMs is < 2000 or > 30000) throw new ArgumentOutOfRangeException(nameof(timeoutMs));
         this.timeoutMs = timeoutMs;
+        UseDesktopSearch = useDesktopSearch;
         client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 2 * 1024 * 1024 };
         client.DefaultRequestHeaders.Referrer = new Uri("https://y.qq.com/");
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
@@ -38,10 +40,37 @@ public sealed class OnlineLyricsClient : ILyricsSource
     public async Task<IReadOnlyList<Song>> SearchAsync(string title, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(title)) throw new ArgumentException("歌名不可为空。", nameof(title));
+        if (UseDesktopSearch)
+        {
+            try
+            {
+                var desktop = await Recovery.ExecuteAsync(client, () => DesktopSearchRequest(title),
+                    Protocol.DesktopSearchCandidates, RequestStage.Search, timeoutMs, cancellationToken, BeforeRequest, Report);
+                if (desktop.Count > 0) return desktop;
+            }
+            catch (LyricsRequestException ex) when (ex.Kind is RequestFailureKind.Protocol or RequestFailureKind.Business)
+            {
+                // 桌面搜索接口偶发结构变更或业务受限时，无感降级回 smartbox。
+            }
+        }
         return await Recovery.ExecuteAsync(client, () => new HttpRequestMessage(HttpMethod.Get,
             "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=" + Uri.EscapeDataString(title) + "&format=json"),
             Protocol.Candidates, RequestStage.Search, timeoutMs, cancellationToken, BeforeRequest, Report);
     }
+
+    private static HttpRequestMessage DesktopSearchRequest(string query) => new(HttpMethod.Post, "https://u.y.qq.com/cgi-bin/musicu.fcg")
+    {
+        Content = JsonContent.Create(new
+        {
+            comm = new { ct = 19, cv = 1859, uin = "0" },
+            req_1 = new
+            {
+                module = "music.search.SearchCgiService",
+                method = "DoSearchForQQMusicDesktop",
+                param = new { grp = 1, num_per_page = 12, page_num = 1, query, search_type = 0 }
+            }
+        })
+    };
 
     public const int MaximumSearchRequests = 3;
     public const int MaximumCandidates = 20;

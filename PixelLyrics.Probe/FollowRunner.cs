@@ -9,7 +9,7 @@ namespace PixelLyrics.Probe;
 // All state is advanced on one loop. Background requests return values only: never write USB or settings.
 internal static class FollowRunner
 {
-    internal sealed record LoadedLyrics(LyricsDocument Document, string Mid, string? Alias, MusicPlayer Platform = MusicPlayer.QQMusic, bool FallbackUsed = false);
+    internal sealed record LoadedLyrics(LyricsDocument Document, string Mid, string? Alias, MusicPlayer Platform = MusicPlayer.QQMusic, bool FallbackUsed = false, string? ProviderName = null);
     internal sealed class MatchUnavailableException(MatchCategory category) : Exception
     {
         internal MatchCategory Category { get; } = category;
@@ -19,7 +19,8 @@ internal static class FollowRunner
         CancellationToken token, Action? ensureNetworkAllowed = null, ILyricsSource? testClient = null,
         int requestTimeoutMs = 10000, MusicPlayer player = MusicPlayer.QQMusic, string? sourceSongId = null,
         Func<Task>? beforeRequest = null, RequestRecovery? recovery = null, Action<RequestNotice>? report = null,
-        LyricSourceMapping? mapping = null, bool crossPlatformFallback = false, RequestRecovery? fallbackRecovery = null)
+        LyricSourceMapping? mapping = null, bool crossPlatformFallback = false, RequestRecovery? fallbackRecovery = null,
+        RequestRecovery? lrclibRecovery = null, ILyricsSource? testAlternateClient = null, LrclibLyricsClient? testLrclibClient = null)
     {
         ensureNetworkAllowed?.Invoke();
         if (mapping is null && string.IsNullOrWhiteSpace(song.Artist))
@@ -33,22 +34,54 @@ internal static class FollowRunner
             return await LoadSinglePlatformAsync(song, binding, deadline.Token, token, ensureNetworkAllowed,
                 testClient, requestTimeoutMs, player, sourceSongId, beforeRequest, recovery, report, mapping, fallbackUsed: false);
         }
-        catch (Exception ex) when (crossPlatformFallback && mapping is null && testClient is null
+        catch (Exception ex) when (crossPlatformFallback && mapping is null
+            && (testClient is null || testAlternateClient is not null || testLrclibClient is not null)
             && !token.IsCancellationRequested
             && (ex is MatchUnavailableException or NoLyricsException or UntimedLyricsException))
         {
             var alternate = player == MusicPlayer.QQMusic ? MusicPlayer.NetEaseMusic : MusicPlayer.QQMusic;
-            if (fallbackRecovery is { AccessDenied: true } || (fallbackRecovery?.Remaining ?? TimeSpan.Zero) > TimeSpan.Zero)
-                throw;
-            try
+            bool canTryAlternate = fallbackRecovery is not { AccessDenied: true }
+                && (fallbackRecovery?.Remaining ?? TimeSpan.Zero) <= TimeSpan.Zero
+                && (testClient is null || testAlternateClient is not null);
+            if (canTryAlternate)
             {
-                return await LoadSinglePlatformAsync(song, null, deadline.Token, token, ensureNetworkAllowed,
-                    null, requestTimeoutMs, alternate, null, beforeRequest, fallbackRecovery, report, null, fallbackUsed: true);
+                try
+                {
+                    return await LoadSinglePlatformAsync(song, null, deadline.Token, token, ensureNetworkAllowed,
+                        testAlternateClient, requestTimeoutMs, alternate, null, beforeRequest, fallbackRecovery, report, null, fallbackUsed: true);
+                }
+                catch (Exception fallbackEx) when (fallbackEx is MatchUnavailableException or NoLyricsException or UntimedLyricsException or ProbeException or LyricsRequestException or HttpRequestException)
+                {
+                    // 另一国内平台未命中或失败，继续尝试第三兜底词库 LRCLIB。
+                }
             }
-            catch (Exception fallbackEx) when (fallbackEx is MatchUnavailableException or NoLyricsException or UntimedLyricsException or ProbeException or LyricsRequestException or HttpRequestException)
+
+            bool canTryLrclib = !token.IsCancellationRequested
+                && lrclibRecovery is not { AccessDenied: true }
+                && (lrclibRecovery?.Remaining ?? TimeSpan.Zero) <= TimeSpan.Zero
+                && (testClient is null || testLrclibClient is not null);
+            if (canTryLrclib)
             {
-                throw ex;
+                try
+                {
+                    using var ownedLrclib = testLrclibClient is null ? new LrclibLyricsClient(requestTimeoutMs) : null;
+                    var lrclib = testLrclibClient ?? ownedLrclib!;
+                    if (lrclibRecovery is not null) lrclib.Recovery = lrclibRecovery;
+                    if (beforeRequest is not null) lrclib.BeforeRequest = _ => beforeRequest();
+                    lrclib.Report = report;
+                    var matched = await lrclib.FindVerifiedLyricsAsync(song.Title, song.Artist, song.Album,
+                        song.Duration.TotalSeconds, deadline.Token, ensureNetworkAllowed, binding?.ArtistAlias);
+                    token.ThrowIfCancellationRequested();
+                    if (matched is not null)
+                        return new(matched.Lyrics.Document, matched.Details.Mid, binding?.ArtistAlias, player, FallbackUsed: true, ProviderName: "LRCLIB");
+                }
+                catch (Exception lrclibEx) when (lrclibEx is ProbeException or LyricsRequestException or HttpRequestException)
+                {
+                    // LRCLIB 未命中或临时失败，保留主平台原始失败原因。
+                }
             }
+
+            throw;
         }
     }
 
@@ -151,7 +184,7 @@ internal static class FollowRunner
                     if (session.Lifecycle.IsPaused || requestLifecycle != session.Lifecycle.Revision) throw new OperationCanceledException();
 
                 }, requestTimeoutMs: timeout, player: source, sourceSongId: sourceSongId, recovery: recoveries[lyricsSource], mapping: mapping,
-                    crossPlatformFallback: allowFallback, fallbackRecovery: recoveries[alternate],
+                    crossPlatformFallback: allowFallback, fallbackRecovery: recoveries[alternate], lrclibRecovery: session.LrclibRecovery,
                     report: notice => { if (session.CanApply(attempt)) { session.Update(s => s with { Check = notice.Message }); Program.ReportDesktopLog($"{source.DisplayName()}；歌曲 ID {SafeSongId(sourceSongId ?? binding?.Mid)}；{notice.Stage}；尝试 {notice.Attempt}；{notice.Message}"); } },
                     beforeRequest: async () =>
                     {
@@ -332,7 +365,7 @@ internal static class FollowRunner
                         Album = usable ? snapshot!.Song.Album : null,
                         DurationMs = usable ? snapshot!.Song.Duration.TotalMilliseconds : 0,
                         PositionMs = 0,
-                        LiveLines = null, ActiveLineIndex = -1, LyricsPlatform = null, FallbackUsed = false,
+                        LiveLines = null, ActiveLineIndex = -1, LyricsPlatform = null, LyricsProvider = null, FallbackUsed = false,
                         ActiveSongTheme = activeSongTheme,
                         Song = usable ? snapshot!.Song : null, NeedsSource = false, Trial = false, Mapping = usable ? settings.SourceMappings.GetValueOrDefault(LyricSourceMappings.Key(snapshot!.Player, snapshot.Song.Id)) : null,
                         Busy = false, Settled = false, Check = s.NetworkBlocked ? s.Check : checkState });
@@ -387,7 +420,7 @@ internal static class FollowRunner
                             attempted = choice.Mapping is not null && lyrics is not null;
                             fallback.Reset();
                             checkState = choice.Trial && choice.Mapping is not null ? "正在试用 · 未确认" : choice.Mapping is null ? "重新自动核对" : "已记住所选来源";
-                            session.Update(s => s with { Busy = false, NeedsSource = false, Trial = choice.Trial && choice.Mapping is not null, Mapping = choice.Mapping, Check = checkState, LiveLines = liveLines, LyricsPlatform = lyricsPlatform, FallbackUsed = fallbackUsed, AttemptId = s.AttemptId + 1 });
+                            session.Update(s => s with { Busy = false, NeedsSource = false, Trial = choice.Trial && choice.Mapping is not null, Mapping = choice.Mapping, Check = checkState, LiveLines = liveLines, LyricsPlatform = lyricsPlatform, LyricsProvider = lyricsPlatform?.DisplayName(), FallbackUsed = fallbackUsed, AttemptId = s.AttemptId + 1 });
                         }
                         session.FinishSource(true);
                     }
@@ -442,15 +475,16 @@ internal static class FollowRunner
                             && check is { Stable: true } && check.Player == pendingPlayer && check.SourceSongId == pendingSourceId && media.IsCurrent(check))
                         {
                             token.ThrowIfCancellationRequested();
+                            string providerLabel = loaded.ProviderName ?? loaded.Platform.DisplayName();
                             checkState = loaded.FallbackUsed
-                                ? $"已绑定歌词（{loaded.Platform.DisplayName()}兜底）"
+                                ? $"已绑定歌词（{providerLabel}兜底）"
                                 : "已核对并在内存绑定歌词";
                             lyrics = loaded.Document;
                             liveLines = BuildLiveLines(lyrics);
                             lyricsPlatform = loaded.Platform;
                             fallbackUsed = loaded.FallbackUsed;
                             fallback.Reset();
-                            session.Update(s => s with { NeedsSource = false, LiveLines = liveLines, LyricsPlatform = lyricsPlatform, FallbackUsed = fallbackUsed });
+                            session.Update(s => s with { NeedsSource = false, LiveLines = liveLines, LyricsPlatform = lyricsPlatform, LyricsProvider = providerLabel, FallbackUsed = fallbackUsed });
                             if (pendingMapping is null && !loaded.FallbackUsed)
                             {
                                 if (pendingPlayer == MusicPlayer.NetEaseMusic) settings.NetEaseBindings[check.Song.Id] = loaded.Mid;

@@ -145,6 +145,55 @@ internal static class Protocol
         return result;
     }
 
+    internal static List<Song> DesktopSearchCandidates(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return [];
+        if (!doc.RootElement.TryGetProperty("code", out var topCode) || topCode.ValueKind != JsonValueKind.Number || !topCode.TryGetInt32(out int tc) || tc != 0)
+            return [];
+        if (!doc.RootElement.TryGetProperty("req_1", out var req) || req.ValueKind != JsonValueKind.Object)
+            return [];
+        if (!req.TryGetProperty("code", out var reqCode) || reqCode.ValueKind != JsonValueKind.Number || !reqCode.TryGetInt32(out int rc) || rc != 0)
+            return [];
+        if (!req.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return [];
+        if (!data.TryGetProperty("body", out var body) || body.ValueKind != JsonValueKind.Object) return [];
+        if (!body.TryGetProperty("song", out var song) || song.ValueKind != JsonValueKind.Object) return [];
+        if (!song.TryGetProperty("list", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+
+        var result = new List<Song>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void AddItem(JsonElement item)
+        {
+            if (item.ValueKind != JsonValueKind.Object) return;
+            string? mid = String(item, "mid");
+            if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) return;
+            string name = String(item, "title") ?? String(item, "name") ?? "";
+            string singer = "";
+            if (item.TryGetProperty("singer", out var singers) && singers.ValueKind == JsonValueKind.Array)
+            {
+                var names = new List<string>();
+                foreach (var s in singers.EnumerateArray())
+                {
+                    if (s.ValueKind == JsonValueKind.Object && String(s, "name") is { Length: > 0 } sn)
+                        names.Add(sn);
+                }
+                singer = string.Join(" / ", names);
+            }
+            result.Add(new(mid, name, singer));
+        }
+
+        foreach (var item in list.EnumerateArray())
+        {
+            AddItem(item);
+            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("grp", out var grp) && grp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var sub in grp.EnumerateArray())
+                    AddItem(sub);
+            }
+        }
+        return result;
+    }
+
     internal static List<Song> Search(string json, string title, string artist)
     {
         using var doc = JsonDocument.Parse(json);
